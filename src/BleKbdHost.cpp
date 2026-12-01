@@ -116,9 +116,9 @@ namespace {
         Preferences prefs;
         if (prefs.begin(NVS_NAMESPACE, true)) {
             if (prefs.isKey(key)) {
-            String val = prefs.getString(key, "");
-            strncpy(outName, val.c_str(), maxLen - 1);
-            outName[maxLen - 1] = '\0';
+                String val = prefs.getString(key, "");
+                strncpy(outName, val.c_str(), maxLen - 1);
+                outName[maxLen - 1] = '\0';
             }
             prefs.end();
         }
@@ -167,6 +167,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
     std::atomic<bool> unpairRequested{false};
     std::atomic<bool> disconnectedFlag{false};
     std::atomic<Layout> layout{Layout::US};
+    std::atomic<bool> emitRelease{false};
     std::atomic<RawReportCallback> rawCallback{nullptr};
     
     bool started = false;
@@ -233,6 +234,18 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
     }
     
     void onDisconnect(NimBLEClient* client, int reason) override {
+        if (emitRelease.load(std::memory_order_acquire) && eventQueue) {
+            for (size_t j = 0; j < sizeof(prevKeys); j++) {
+                if (prevKeys[j] >= 0x04) {
+                    KeyEvent rel = makeKeyRelease(0, prevKeys[j]);
+                    xQueueSend(eventQueue, &rel, 0);
+                }
+            }
+            if (prevConsumer != 0) {
+                KeyEvent rel = makeConsumerRelease(prevConsumer);
+                xQueueSend(eventQueue, &rel, 0);
+            }
+        }
         pLedOutChar = nullptr;
         connectedAddrStr[0] = '\0';
         memset(prevKeys, 0, sizeof(prevKeys));
@@ -333,8 +346,8 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
             NimBLERemoteCharacteristic* pNameChr = pGap ? pGap->getCharacteristic(UUID_DEVICE_NAME) : nullptr;
             std::string gapName = (pNameChr && pNameChr->canRead()) ? pNameChr->readValue() : "";
             if (!gapName.empty()) {
-            strncpy(peerName, gapName.c_str(), sizeof(peerName) - 1);
-            peerName[sizeof(peerName) - 1] = '\0';
+                strncpy(peerName, gapName.c_str(), sizeof(peerName) - 1);
+                peerName[sizeof(peerName) - 1] = '\0';
             } else {
                 loadPeerNameFromNvs(addr, peerName, sizeof(peerName));
                 if (peerName[0] == '\0') {
@@ -352,6 +365,11 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         int subscribedCount = 0;
         pLedOutChar = nullptr;
         
+        // Reset report state and event queue before enabling notifications
+        memset(prevKeys, 0, sizeof(prevKeys));
+        prevConsumer = 0;
+        xQueueReset(eventQueue);
+
         // 1. Read Report Map (0x2A4B) once like macOS/Windows (required by many keyboards)
         NimBLERemoteCharacteristic* pMap = pHidSvc->getCharacteristic(UUID_REPORT_MAP);
         if (pMap && pMap->canRead()) {
@@ -410,9 +428,6 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         connectedAddrStr[sizeof(connectedAddrStr) - 1] = '\0';
 
         BLE_KBD_LOG("[BleKbdHost] Connected (%s), subscribed=%d\n", peerName, subscribedCount);
-        memset(prevKeys, 0, sizeof(prevKeys));
-        prevConsumer = 0;
-        xQueueReset(eventQueue);
         lastError.store(Error::None, std::memory_order_release);
         pairingMode = false;
         setState(State::Connected);
@@ -426,15 +441,22 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         }
 
         if (!eventQueue || !pData) return;
+        const bool wantRelease = emitRelease.load(std::memory_order_acquire);
 
         // 2-byte Consumer Control report (Usage Page 0x0C, little-endian 16-bit Usage ID)
         if (length == 2) {
             uint16_t usage = static_cast<uint16_t>(pData[0]) | (static_cast<uint16_t>(pData[1]) << 8);
-            if (usage != 0 && usage != prevConsumer) {
-                KeyEvent ev = decodeConsumer(usage);
-                xQueueSend(eventQueue, &ev, 0);
+            if (usage != prevConsumer) {
+                if (wantRelease && prevConsumer != 0) {
+                    KeyEvent rel = makeConsumerRelease(prevConsumer);
+                    xQueueSend(eventQueue, &rel, 0);
+                }
+                if (usage != 0) {
+                    KeyEvent ev = decodeConsumer(usage);
+                    xQueueSend(eventQueue, &ev, 0);
+                }
+                prevConsumer = usage;
             }
-            prevConsumer = usage;
             return;
         }
 
@@ -456,10 +478,37 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         if (keyCount > sizeof(prevKeys)) {
             keyCount = sizeof(prevKeys);
         }
+
+        // Ignore HID ErrorRollOver / error codes (0x01..0x03) so held keys are not falsely released
+        for (size_t i = 0; i < keyCount; i++) {
+            uint8_t k = pData[keyOffset + i];
+            if (k >= 0x01 && k <= 0x03) return;
+        }
+
+        // 1. Emit key-up events for keys no longer present in the current report
+        if (wantRelease) {
+            for (size_t j = 0; j < sizeof(prevKeys); j++) {
+                uint8_t oldKey = prevKeys[j];
+                if (oldKey < 0x04) continue;
+
+                bool stillPressed = false;
+                for (size_t i = 0; i < keyCount; i++) {
+                    if (pData[keyOffset + i] == oldKey) {
+                        stillPressed = true;
+                        break;
+                    }
+                }
+                if (!stillPressed) {
+                    KeyEvent rel = makeKeyRelease(modifier, oldKey);
+                    xQueueSend(eventQueue, &rel, 0);
+                }
+            }
+        }
         
+        // 2. Emit key-down events for newly added keys
         for (size_t i = 0; i < keyCount; i++) {
             uint8_t key = pData[keyOffset + i];
-            if (key == 0) continue;
+            if (key < 0x04) continue;
             
             bool alreadyPressed = false;
             for (size_t j = 0; j < sizeof(prevKeys); j++) {
@@ -479,7 +528,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
     }
     
     KeyEvent decodeConsumer(uint16_t usage) const {
-        KeyEvent ev{0, 0, 0, SpecialKey::None, usage};
+        KeyEvent ev{0, 0, 0, SpecialKey::None, usage, true};
         switch (usage) {
             case 0x0030: ev.special = SpecialKey::Power;          break;
             case 0x006F: ev.special = SpecialKey::BrightnessUp;   break;
@@ -499,8 +548,15 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         return ev;
     }
 
+    KeyEvent makeConsumerRelease(uint16_t usage) const {
+        KeyEvent ev = decodeConsumer(usage);
+        ev.pressed = false;
+        ev.ascii = 0;
+        return ev;
+    }
+
     KeyEvent decodeKey(uint8_t modifier, uint8_t keycode) const {
-        KeyEvent ev{0, keycode, modifier, SpecialKey::None, 0};
+        KeyEvent ev{0, keycode, modifier, SpecialKey::None, 0, true};
         switch (keycode) {
             case 0x28: ev.special = SpecialKey::Enter;       ev.ascii = '\n'; return ev;
             case 0x29: ev.special = SpecialKey::Escape;         return ev;
@@ -567,6 +623,13 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         }
         return ev;
     }
+
+    KeyEvent makeKeyRelease(uint8_t modifier, uint8_t keycode) const {
+        KeyEvent ev = decodeKey(modifier, keycode);
+        ev.pressed = false;
+        ev.ascii = 0;
+        return ev;
+    }
     
     static void workerTask(void* arg) {
         auto* self = static_cast<Impl*>(arg);
@@ -617,7 +680,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
             
             // 5. Connect to discovered target device
             if (self->state.load(std::memory_order_acquire) != State::Connected &&
-            self->hasTarget.exchange(false, std::memory_order_acq_rel)) {
+                self->hasTarget.exchange(false, std::memory_order_acq_rel)) {
                 
                 NimBLEAddress addr = self->targetAddress;
                 bool wasPairing = self->pairingMode;
@@ -759,9 +822,17 @@ bool BleKbdHost::pollEvent(KeyEvent& outEvent) {
 char BleKbdHost::readChar() {
     KeyEvent ev;
     while (pollEvent(ev)) {
-        if (ev.ascii != 0) return ev.ascii;
+        if (ev.pressed && ev.ascii != 0) return ev.ascii;
     }
     return 0;
+}
+
+void BleKbdHost::setKeyReleaseEvents(bool enable) {
+    impl_->emitRelease.store(enable, std::memory_order_release);
+}
+
+bool BleKbdHost::getKeyReleaseEvents() const {
+    return impl_->emitRelease.load(std::memory_order_acquire);
 }
 
 bool BleKbdHost::sendLedReport(uint8_t ledMask) {

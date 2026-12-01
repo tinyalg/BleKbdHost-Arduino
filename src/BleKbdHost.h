@@ -72,11 +72,12 @@ class BleKbdHost {
     };
     
     struct KeyEvent {
-        char ascii;
-        uint8_t keycode;
-        uint8_t modifier;
-        SpecialKey special;
+        char ascii;            // Decoded ASCII on key-down (always 0 on key-up or non-printable/media keys)
+        uint8_t keycode;       // Raw HID Usage ID (Page 0x07; 0 for consumer events)
+        uint8_t modifier;      // Raw HID modifier bitmask
+        SpecialKey special;    // Decoded special or media key enum (SpecialKey::None if unmapped)
         uint16_t consumerCode; // Non-zero when triggered by a Consumer Control (media) key
+        bool pressed;          // True for key-down / press, false for key-up / release
         
         bool shiftPressed() const { return (modifier & 0x22) != 0; }
         bool ctrlPressed()  const { return (modifier & 0x11) != 0; }
@@ -120,6 +121,8 @@ class BleKbdHost {
     // --- Key Input & LED Output ---
     bool pollEvent(KeyEvent& outEvent);
     char readChar();
+    void setKeyReleaseEvents(bool enable);
+    bool getKeyReleaseEvents() const;
     bool sendLedReport(uint8_t ledMask);
     
     // --- Keyboard Layout ---
