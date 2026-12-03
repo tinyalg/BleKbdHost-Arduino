@@ -163,7 +163,7 @@ void setup() {
     M5.begin(cfg);
     M5.Display.setTextSize(2);
     M5.Display.println("BleKbdHost");
-    M5.Display.println("QuickStart\n");
+    M5.Display.println("KeyRelease\n");
     M5.Display.println("Open Serial Monitor");
     M5.Display.println("(115200 bps)");
 #endif

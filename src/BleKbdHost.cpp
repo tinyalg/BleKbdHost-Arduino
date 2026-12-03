@@ -264,6 +264,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
     
     // Transition to WaitingReconnect or Idle depending on saved bonds
     void enterDefaultStandby() {
+        // Use low-duty passive scan during WaitingReconnect to minimize power consumption and heat
         pairingMode = false;
         hasTarget.store(false, std::memory_order_release);
         NimBLEScan* pScan = NimBLEDevice::getScan();
@@ -272,6 +273,9 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
             setState(State::WaitingReconnect);
             if (pScan->isScanning()) pScan->stop();
             pScan->clearResults();
+            pScan->setActiveScan(false); // Passive scan (no SCAN_REQ transmissions)
+            pScan->setInterval(150);     // 150 ms scan interval
+            pScan->setWindow(30);        // 30 ms scan window (20% duty cycle)
             pScan->start(0, false, true);
         } else {
             if (pScan->isScanning()) pScan->stop();
@@ -280,6 +284,8 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
     }
     
     void enterPairingScan(uint32_t timeoutMs) {
+        // Use high-duty active scan during the time-limited PairingScan window
+        // to reliably capture HID Service UUID (0x1812) in Scan Responses
         if (pClient && pClient->isConnected()) {
             pClient->disconnect();
         }
@@ -293,6 +299,9 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         setState(State::PairingScan);
         NimBLEScan* pScan = NimBLEDevice::getScan();
         pScan->clearResults();
+        pScan->setActiveScan(true); // Active scan required to retrieve HID UUID
+        pScan->setInterval(100);    // 100 ms scan interval
+        pScan->setWindow(80);       // 80 ms scan window (80% duty cycle)
         pScan->start(0, false, true);
     }
     
@@ -737,7 +746,6 @@ void BleKbdHost::begin(const char* hostName, bool initBleStack) {
     
     NimBLEScan* pScan = NimBLEDevice::getScan();
     pScan->setScanCallbacks(impl_, false);
-    pScan->setActiveScan(true);
     
     xTaskCreate(Impl::workerTask, "BleKbTask", 6144, impl_, 1, &impl_->taskHandle);
 }
