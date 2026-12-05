@@ -48,7 +48,7 @@ void printState(BleKbdHost::State state) {
             Serial.println("[State] WaitingReconnect (Send 'p' to pair new, 'u' to unpair)");
             break;
         case BleKbdHost::State::PairingScan:
-            Serial.printf("[State] PairingScan (%lus)...\n",
+            Serial.printf("[State] PairingScan (%lus)... (Send 'p' to cancel)\n",
                           (unsigned long)keyboard.getPairingRemainingSec());
             break;
         case BleKbdHost::State::Connecting:
@@ -84,6 +84,10 @@ void setup() {
     // Optional: Use Japanese (JIS) layout instead of default US layout
     // keyboard.setLayout(BleKbdHost::Layout::JIS);
 
+    // Enable 6-digit passcode prompt on Serial Monitor (required by Logitech, etc.)
+    // Remove or set to false on headless boards without Serial/display output.
+    keyboard.setPasscodePairing(true);
+
     keyboard.begin("ESP32-BleHost");
     printPairedDevices();
 
@@ -99,7 +103,9 @@ void loop() {
     while (Serial.available() > 0) {
         char cmd = (char)Serial.read();
         if (cmd == 'p' || cmd == 'P') {
-            if (keyboard.getState() == BleKbdHost::State::PairingScan) {
+            BleKbdHost::State cur = keyboard.getState();
+            if (cur == BleKbdHost::State::PairingScan || cur == BleKbdHost::State::Connecting) {
+                Serial.println("Canceling pairing...");
                 keyboard.cancelPairing();
             } else {
                 keyboard.startPairing(30000);
@@ -116,6 +122,13 @@ void loop() {
         if (state == BleKbdHost::State::Connected || state == BleKbdHost::State::Idle) {
             printPairedDevices();
         }
+    }
+
+    // Prompt 6-digit passcode when requested during pairing
+    uint32_t passcode = 0;
+    if (keyboard.pollPasscode(passcode)) {
+        Serial.printf("  [Passcode] Type %06lu on your keyboard and press Enter\n",
+                      (unsigned long)passcode);
     }
 
     BleKbdHost::KeyEvent ev;

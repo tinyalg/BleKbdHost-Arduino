@@ -7,21 +7,21 @@
 
 **BleKbdHost** is a non-blocking **BLE HID Keyboard Host / Central (HOGP)** library for ESP32 and M5Stack built on **NimBLE-Arduino**.
 
-It lets you connect external Bluetooth Low Energy keyboards to your ESP32, M5Stack, and M5StickC projects in a few lines of code. You provide your own UI for pairing, using simple hooks for your buttons, LEDs, or display.
+It lets you connect external Bluetooth Low Energy keyboards to your ESP32, M5Stack, and M5StickC projects in a few lines of code. You provide your own UI for pairing, using simple hooks for your buttons, LEDs, Serial, or display.
 
 ## Key features
 
-- **Pairing with BLE keyboards**<br>Connects to Bluetooth Low Energy keyboards that support the HID over GATT Profile (HOGP). Scans for new devices only during a timed window to prevent accidental pairing with nearby BLE devices.
+- **Pairing with BLE keyboards (`Just Works` & 6-digit Passcode)**<br>Connects to Bluetooth Low Energy keyboards using the HID over GATT Profile (HOGP). Supports both `Just Works` pairing and opt-in 6-digit `Passkey Entry` (MITM) pairing (`setPasscodePairing(true)`) with automatic fallback, scanning for new devices only during a timed window.
 
-- **Reconnection with paired keyboards**<br>Reconnects to saved keyboards using NimBLE security bonds, and caches device names in ESP32 NVS so your app can display them even while disconnected.
+- **Fast reconnection with paired keyboards**<br>Reconnects to saved keyboards using NimBLE security bonds while deferring peripheral slave latency during setup for quick wake-up, and caches device names in ESP32 NVS so your app can display them even while disconnected.
 
 - **Non-blocking architecture**<br>Keeps your main `loop()` and UI rendering responsive by running BLE scanning, connection, encryption, and HID notification handling in a dedicated FreeRTOS background task.
 
-- **State reporting for custom UIs**<br>Exposes connection state transitions (`pollStateChange()`), pairing countdown timers, active device names, and saved NVS device lists so you can drive displays or status LEDs directly from your main loop.
+- **State & passcode hooks for custom UIs**<br>Exposes connection state transitions (`pollStateChange()`), 6-digit passcode prompts (`pollPasscode()`), pairing countdown timers, active device names, and saved NVS device lists so you can drive displays or status LEDs directly from your main loop.
 
-- **US and JIS (Japanese) keymaps**<br>Switches keymaps at runtime between US and JIS, including JIS-specific keys (`¥`, `ろ`, `半角/全角`, `無変換`, `変換`, `カタカナ/ひらがな`, `かな`, and `英数`) and 16-bit Consumer Control media keys.
+- **US/JIS keymaps, numeric keypad, and media keys**<br>Switches keymaps at runtime between US and JIS—including JIS-specific keys (`¥`, `ろ`, `半角/全角`, `無変換`, `変換`, `カタカナ/ひらがな`, `かな`, and `英数`)—handles numeric keypads with host-side `NumLock`, and decodes both 16-bit array and 1-bit bitmap Consumer Control media keys.
 
-- **Opt-in key release (key-up) events**<br>Supports optional key-up notifications (`setKeyReleaseEvents(true)` and `KeyEvent::pressed`) with N-key rollover tracking and automatic release on disconnect—ideal for games, emulators, and real-time controllers without breaking standard text input.
+- **Opt-in key release (key-up) events**<br>Provides optional key-up notifications (`setKeyReleaseEvents(true)` and `KeyEvent::pressed`) with N-key rollover tracking and automatic release on disconnect—useful for games, emulators, and real-time controllers without breaking standard text input.
 
 ---
 
@@ -32,19 +32,18 @@ Because Bluetooth keyboards vary widely in pairing security and HID report forma
 ### Likely compatible (worth testing)
 
 - **Bluetooth Low Energy (BLE / HOGP)** keyboards (typically Bluetooth 4.0 or later)
-- Keyboards that pair **without requiring a 6-digit numeric PIN / Passkey** (`Just Works` pairing)
+- Both **`Just Works`** keyboards and keyboards that require typing a **6-digit numeric PIN / Passkey** during pairing (enable `setPasscodePairing(true)`, already turned on in all included examples)
 - **Keyboard-only** devices without a built-in touchpad or mouse
 - Multi-OS keyboards switched to **Windows mode** (recommended over iOS / Mac mode, especially for JIS layouts)
-- **Confirmed working models:**
-  - THREEPPY MK108 (8-byte HID report, JIS layout)
-  - BUFFALO BSKBB335SV (11-byte extended HID report, US layout)
+- **Models tried in our tests:**
+  - **THREEPPY MK108** (`Just Works`, 8-byte HID report, 2-byte media report, JIS layout)
+  - **BUFFALO BSKBB335SV** (`Just Works`, 11-byte extended HID report, 2-byte media report, US layout)
+  - **Logicool / Logitech K250 (`K250GRd`)** (6-digit Passcode, 7-byte HID report, 10-bit bitmap media report, JIS layout with numpad)
 
 ### Known incompatible
 
-- **Passkey-required keyboards:** Keyboards that require typing a 6-digit PIN during pairing (such as the Logicool / Logitech Pebble Keys 2 K380s) fail authentication with `Error::AuthFailed`.
 - **Bluetooth Classic (BR/EDR) keyboards:** Older Bluetooth 2.0 / 3.0 keyboards don't use BLE HOGP (`0x1812`) and won't appear during scanning (`Error::PairingTimeout`).
-- **Combo / touchpad keyboards:** Devices that prepend a 1-byte Report ID to GATT notifications (such as touchpad combo keyboards or 2.4 GHz + BLE combo keyboards) aren't decoded.
-- **Bitmask media keys:** Consumer Control keys encoded as bitfields rather than 2-byte Usage IDs are ignored.
+- **Combo / touchpad keyboards with in-band Report IDs:** Devices that prepend a 1-byte Report ID inside GATT notification payloads (such as touchpad combo keyboards or certain 2.4 GHz + BLE combo keyboards) aren't decoded.
 
 ---
 
@@ -72,7 +71,7 @@ Before adding `BleKbdHost` to your own project, flash the **`QuickStart`** sketc
 
 - **[Compatibility and HOGP notes](https://blekbdhost.tinyalg.com/compatibility/)** 
 
-    Tested hardware and keyboards, HOGP protocol details, multi-OS keyboard mode tips, limitations, and raw report inspection.
+    Tested hardware and keyboards, HOGP protocol details, multi-OS and Fn-lock tips, limitations, and raw report inspection.
 
 - **[Design notes](https://blekbdhost.tinyalg.com/design/)**
 

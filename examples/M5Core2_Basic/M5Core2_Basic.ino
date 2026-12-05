@@ -12,24 +12,33 @@ void drawKeyboardBadge(BleKbdHost::State state) {
     String label;
     
     switch (state) {
-        case BleKbdHost::State::Idle:
+    case BleKbdHost::State::Idle:
         bgColor = TFT_DARKGREY;
         label = "KB: NONE [TAP TO PAIR]";
         break;
-        case BleKbdHost::State::WaitingReconnect:
+    case BleKbdHost::State::WaitingReconnect:
         bgColor = TFT_NAVY;
         label = "KB: STANDBY [TAP:NEW]";
         break;
-        case BleKbdHost::State::PairingScan:
+    case BleKbdHost::State::PairingScan:
         bgColor = TFT_ORANGE;
         lastShownSec = keyboard.getPairingRemainingSec();
         label = String("PAIRING (") + lastShownSec + "s) [TAP:STOP]";
         break;
-        case BleKbdHost::State::Connecting:
-        bgColor = TFT_ORANGE;
-        label = "KB: CONNECTING...";
+    case BleKbdHost::State::Connecting: {
+        uint32_t passcode = 0;
+        if (keyboard.getActivePasscode(passcode)) {
+            bgColor = TFT_MAGENTA;
+            char buf[32];
+            snprintf(buf, sizeof(buf), "PASSCODE: %06lu [Enter]", (unsigned long)passcode);
+            label = buf;
+        } else {
+            bgColor = TFT_ORANGE;
+            label = "KB: CONNECTING...";
+        }
         break;
-        case BleKbdHost::State::Connected:
+    }
+    case BleKbdHost::State::Connected:
         bgColor = TFT_DARKGREEN;
         label = String("KB: ") + keyboard.getDeviceName();
         break;
@@ -93,18 +102,22 @@ void setup() {
     
     // Uncomment for JIS (Japanese) keyboards:
     // keyboard.setLayout(BleKbdHost::Layout::JIS);
+
+    // Enable 6-digit passcode display for keyboards that require PIN entry (e.g., Logitech)
+    keyboard.setPasscodePairing(true);
     keyboard.begin();
 }
 
 void loop() {
     M5.update();
-    
-    // 1. Tap the top status bar (y < 30) to start or cancel pairing
+
+    // 1. Tap the top status bar (y < 30) to start or cancel pairing (including passcode wait)
     auto touch = M5.Touch.getDetail();
     if (touch.wasPressed() && touch.y < 30) {
-        if (keyboard.getState() == BleKbdHost::State::PairingScan) {
+        BleKbdHost::State cur = keyboard.getState();
+        if (cur == BleKbdHost::State::PairingScan || cur == BleKbdHost::State::Connecting) {
             keyboard.cancelPairing();
-        } else if (!keyboard.isConnected()) {
+        } else if (cur != BleKbdHost::State::Connected) {
             keyboard.startPairing(30000); // Accept new pairing for 30 seconds
         }
     }
@@ -126,8 +139,16 @@ void loop() {
             drawKeyboardBadge(BleKbdHost::State::PairingScan);
         }
     }
-    
-    // 4. Print received key characters inside the center scroll area
+
+    // 4. Display 6-digit passcode prompt when requested by keyboard
+    uint32_t passcode = 0;
+    if (keyboard.pollPasscode(passcode)) {
+        Serial.printf("  [Passcode] Type %06lu on your keyboard and press Enter\n",
+                      (unsigned long)passcode);
+        drawKeyboardBadge(keyboard.getState());
+    }
+
+    // 5. Print received key characters inside the center scroll area
     BleKbdHost::KeyEvent ev;
     while (keyboard.pollEvent(ev)) {
         if (ev.ascii != 0) {

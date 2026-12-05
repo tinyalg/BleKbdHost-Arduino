@@ -23,9 +23,11 @@ void drawKeyboardBadge(BleKbdHost::State state) {
     case BleKbdHost::State::PairingScan:
         bgColor = TFT_ORANGE;
         break;
-    case BleKbdHost::State::Connecting:
-        bgColor = TFT_YELLOW;
+    case BleKbdHost::State::Connecting: {
+        uint32_t passcode = 0;
+        bgColor = keyboard.getActivePasscode(passcode) ? TFT_MAGENTA : TFT_YELLOW;
         break;
+    }
     case BleKbdHost::State::Connected:
         bgColor = TFT_GREEN;
         break;
@@ -77,7 +79,7 @@ void printState(BleKbdHost::State state) {
             Serial.println("[State] WaitingReconnect (Send 'p' to pair new, 'u' to unpair)");
             break;
         case BleKbdHost::State::PairingScan:
-            Serial.printf("[State] PairingScan (%lus)...\n",
+            Serial.printf("[State] PairingScan (%lus)... (Send 'p' to cancel)\n",
                           (unsigned long)keyboard.getPairingRemainingSec());
             break;
         case BleKbdHost::State::Connecting:
@@ -109,6 +111,9 @@ void setup() {
     // Optional: Use Japanese (JIS) layout instead of default US layout
     // keyboard.setLayout(BleKbdHost::Layout::JIS);
 
+    // Enable 6-digit passcode prompt over USB Serial during initial pairing
+    keyboard.setPasscodePairing(true);
+
     keyboard.begin("ESP32-BleHost");
     printPairedDevices();
 
@@ -124,7 +129,9 @@ void loop() {
     while (Serial.available() > 0) {
         char cmd = (char)Serial.read();
         if (cmd == 'p' || cmd == 'P') {
-            if (keyboard.getState() == BleKbdHost::State::PairingScan) {
+            BleKbdHost::State cur = keyboard.getState();
+            if (cur == BleKbdHost::State::PairingScan || cur == BleKbdHost::State::Connecting) {
+                Serial.println("Canceling pairing...");
                 keyboard.cancelPairing();
             } else {
                 keyboard.startPairing(30000);
@@ -148,6 +155,14 @@ void loop() {
             printPairedDevices();
         }
         drawKeyboardBadge(state);
+    }
+
+    // Prompt 6-digit passcode over Serial (and turn badge magenta) when requested
+    uint32_t passcode = 0;
+    if (keyboard.pollPasscode(passcode)) {
+        Serial.printf("  [Passcode] Type %06lu on your keyboard and press Enter\n",
+                      (unsigned long)passcode);
+        drawKeyboardBadge(keyboard.getState());
     }
 
     BleKbdHost::KeyEvent ev;

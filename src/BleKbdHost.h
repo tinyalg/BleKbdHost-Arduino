@@ -34,6 +34,7 @@ class BleKbdHost {
         Down,
         Up,
         CapsLock,
+        NumLock,
         HankakuZenkaku,
         Muhenkan,
         Henkan,
@@ -60,10 +61,12 @@ class BleKbdHost {
         VolumeMute,
         VolumeUp,
         VolumeDown,
+        Calculator,
         AcSearch,
         AcHome,
         AcBack,
-        AcForward
+        AcForward,
+        AcShowAllWindows
     };
     
     enum class Layout : uint8_t {
@@ -103,8 +106,10 @@ class BleKbdHost {
     void begin(const char* hostName = "ESP32-BleHost", bool initBleStack = true);
     
     // --- Pairing & Connection Control (Non-blocking) ---
+    void setPasscodePairing(bool enable);          // Enable 6-digit Passcode display (call before begin())
+    bool getPasscodePairing() const;               // True if Passcode display mode is enabled
     void startPairing(uint32_t timeoutMs = 30000); // Start scanning for a new keyboard
-    void cancelPairing();                          // Cancel active pairing scan
+    void cancelPairing();                          // Cancel active pairing scan or passcode wait
     void requestUnpair();                          // Delete all saved bonds and return to Idle
     bool hasSavedBond() const;                     // Check if at least one bond is saved
     int getPairedCount() const;                    // Get number of saved bonds
@@ -117,6 +122,8 @@ class BleKbdHost {
     uint32_t getPairingRemainingSec() const;       // Remaining seconds during PairingScan
     const char* getDeviceName() const;
     Error getLastError() const;
+    bool pollPasscode(uint32_t& outPasscode);            // True once when a 6-digit passcode must be typed
+    bool getActivePasscode(uint32_t& outPasscode) const; // True while waiting for passcode entry on keyboard
     
     // --- Key Input & LED Output ---
     bool pollEvent(KeyEvent& outEvent);
@@ -125,13 +132,18 @@ class BleKbdHost {
     bool getKeyReleaseEvents() const;
     bool sendLedReport(uint8_t ledMask);
     
-    // --- Keyboard Layout ---
+    // --- Keyboard Layout & Keypad Mode ---
     void setLayout(Layout layout);
     Layout getLayout() const;
+    void setNumLock(bool enable);
+    bool getNumLock() const;
     
-    // --- Raw HID Report Callback (For Debugging / Custom Handling) ---
+    // --- Diagnostic & Raw HID Report Callbacks ---
     using RawReportCallback = void (*)(uint16_t handle, const uint8_t* data, size_t len);
     void setRawReportCallback(RawReportCallback cb);
+
+    using DebugLogCallback = void (*)(const char* message);
+    void setDebugLogCallback(DebugLogCallback cb);
 
     private:
     struct Impl;

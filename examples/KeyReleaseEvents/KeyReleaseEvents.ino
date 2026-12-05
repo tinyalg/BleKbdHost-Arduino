@@ -12,7 +12,7 @@
  *      rather than ev.ascii, which would otherwise break if Shift changes mid-press.
  *
  * Serial Monitor commands (115200 baud):
- *   'p' : Start / cancel 30s pairing scan
+ *   'p' : Start / cancel 30s pairing scan (or active passcode wait)
  *   'u' : Unpair (delete all saved bonds)
  *   'r' : Toggle setKeyReleaseEvents(true / false) at runtime
  *   'l' : Toggle keyboard layout (US / JIS)
@@ -113,9 +113,11 @@ const char* specialToStr(BleKbdHost::SpecialKey sp) {
         case SK::Left:       return "Left";
         case SK::Down:       return "Down";
         case SK::Up:         return "Up";
+        case SK::NumLock:    return "NumLock";
         case SK::VolumeMute: return "VolumeMute";
         case SK::VolumeUp:   return "VolumeUp";
         case SK::VolumeDown: return "VolumeDown";
+        case SK::Calculator: return "Calculator";
         default:             return "OtherSpecial";
     }
 }
@@ -133,7 +135,9 @@ void handleSerialCommands() {
     while (Serial.available() > 0) {
         char cmd = (char)Serial.read();
         if (cmd == 'p' || cmd == 'P') {
-            if (kbd.getState() == BleKbdHost::State::PairingScan) {
+            BleKbdHost::State cur = kbd.getState();
+            if (cur == BleKbdHost::State::PairingScan || cur == BleKbdHost::State::Connecting) {
+                Serial.println("[Cmd] Canceling pairing...");
                 kbd.cancelPairing();
             } else {
                 kbd.startPairing(30000);
@@ -173,7 +177,8 @@ void setup() {
     Serial.println("\n=== BleKbdHost KeyReleaseEvents Example ===");
     Serial.println("Commands: [p] Pair/Cancel  [u] Unpair  [r] Toggle Release  [l] US/JIS");
 
-    // Opt in to key-up (pressed == false) events
+    // Enable 6-digit passcode prompt on Serial Monitor and opt in to key-up events
+    kbd.setPasscodePairing(true);
     kbd.setKeyReleaseEvents(true);
     kbd.begin("ESP32-BleHost");
 
@@ -196,7 +201,7 @@ void loop() {
             Serial.printf("[State] Connected to: %s (Saved: %d)\n",
                           kbd.getDeviceName(), kbd.getPairedCount());
         } else if (st == BleKbdHost::State::PairingScan) {
-            Serial.printf("[State] PairingScan (%lus)...\n",
+            Serial.printf("[State] PairingScan (%lus)... (Send 'p' to cancel)\n",
                           (unsigned long)kbd.getPairingRemainingSec());
         } else {
             Serial.printf("[State] %s (Saved: %d)\n",
@@ -204,7 +209,14 @@ void loop() {
         }
     }
 
-    // 2. Process both key-down and key-up events from the unified queue
+    // 2. Prompt 6-digit passcode when requested during pairing
+    uint32_t passcode = 0;
+    if (kbd.pollPasscode(passcode)) {
+        Serial.printf("  [Passcode] Type %06lu on your keyboard and press Enter\n",
+                      (unsigned long)passcode);
+    }
+
+    // 3. Process both key-down and key-up events from the unified queue
     BleKbdHost::KeyEvent ev;
     while (kbd.pollEvent(ev)) {
         // Pattern A: Physical key state tracking (uses keycode / consumerCode)
