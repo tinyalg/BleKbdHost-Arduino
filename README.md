@@ -5,53 +5,111 @@
 [![Docs](https://img.shields.io/badge/docs-mkdocs-blue?style=plastic)](https://blekbdhost.tinyalg.com/)
 [![License](https://img.shields.io/github/license/tinyalg/BleKbdHost?style=plastic)](https://github.com/tinyalg/BleKbdHost/blob/main/LICENSE)
 
-**BleKbdHost** is a non-blocking **BLE HID Keyboard Host / Central (HOGP)** library for ESP32 and M5Stack built on **NimBLE-Arduino**.
+**BleKbdHost** is a non-blocking **BLE HID Keyboard Host / Central (HOGP)** library for ESP32 (Arduino & native ESP-IDF), built on **NimBLE-Arduino** / **esp-nimble-cpp**.
 
-It lets you connect external Bluetooth Low Energy keyboards to your ESP32, M5Stack, and M5StickC projects in a few lines of code. You provide your own UI for pairing, using simple hooks for your buttons, LEDs, Serial, or display.
+Connect commercial Bluetooth Low Energy keyboards to ESP32 and M5Stack projects in a few lines of code. You provide your own UI for pairing, using simple hooks for your buttons, LEDs, Serial, or display.
 
-## Key features
+BLE scanning, SMP encryption, 6-digit PIN pairing, Report Map parsing, and fast reconnection run in a background FreeRTOS task—leaving your UI loop completely non-blocking.
 
-- **Pairing with BLE keyboards (`Just Works` & 6-digit Passcode)**<br>Connects to Bluetooth Low Energy keyboards using the HID over GATT Profile (HOGP). Supports both `Just Works` pairing and opt-in 6-digit `Passkey Entry` (MITM) pairing (`setPasscodePairing(true)`) with automatic fallback, scanning for new devices only during a timed window.
+## Quick look
 
-- **Fast reconnection with paired keyboards**<br>Reconnects to saved keyboards using NimBLE security bonds while deferring peripheral slave latency during setup for quick wake-up, and caches device names in ESP32 NVS so your app can display them even while disconnected.
+Identical C++ API across **Arduino** (`setup()` / `loop()`) and **ESP-IDF** (`app_main()`):
 
-- **Non-blocking architecture**<br>Keeps your main `loop()` and UI rendering responsive by running BLE scanning, connection, encryption, and HID notification handling in a dedicated FreeRTOS background task.
+```cpp
+#include "BleKbdHost.h"
 
-- **State & passcode hooks for custom UIs**<br>Exposes connection state transitions (`pollStateChange()`), 6-digit passcode prompts (`pollPasscode()`), pairing countdown timers, active device names, and saved NVS device lists so you can drive displays or status LEDs directly from your main loop.
+BleKbdHost keyboard;
 
-- **US/JIS keymaps, numeric keypad, and media keys**<br>Switches keymaps at runtime between US and JIS—including JIS-specific keys (`¥`, `ろ`, `半角/全角`, `無変換`, `変換`, `カタカナ/ひらがな`, `かな`, and `英数`)—handles numeric keypads with host-side `NumLock`, and decodes both 16-bit array and 1-bit bitmap Consumer Control media keys.
+// --- 1. Initialize once at startup ---
+keyboard.setPasscodePairing(true); // Support 6-digit PIN keyboards (auto-fallback to Just Works)
+// keyboard.setLayout(BleKbdHost::Layout::JIS); // Optional: US (default) or JIS layout
+keyboard.begin("ESP32-BleHost");
 
-- **Opt-in key release (key-up) events**<br>Provides optional key-up notifications (`setKeyReleaseEvents(true)` and `KeyEvent::pressed`) with N-key rollover tracking and automatic release on disconnect—useful for games, emulators, and real-time controllers without breaking standard text input.
+if (!keyboard.hasSavedBond()) {
+    keyboard.startPairing(30000);  // Non-blocking 30s scan for new BLE HID keyboards
+}
+
+// --- 2. Poll inside your main loop or FreeRTOS task (never blocks UI) ---
+// Trigger from your own button, touchscreen, or console:
+//   keyboard.startPairing(30000); / keyboard.cancelPairing(); / keyboard.requestUnpair();
+
+BleKbdHost::State state;
+if (keyboard.pollStateChange(state)) {
+    if (state == BleKbdHost::State::Connected) {
+        printf("Connected to: %s\n", keyboard.getDeviceName());
+    }
+}
+
+// Prompt 6-digit passcode only when requested by the keyboard (e.g., Logicool / Logitech)
+uint32_t passcode = 0;
+if (keyboard.pollPasscode(passcode)) {
+    printf("Type %06lu on your keyboard and press Enter\n", (unsigned long)passcode);
+}
+
+// Read decoded ASCII, special/navigation keys, modifiers, and media keys
+BleKbdHost::KeyEvent ev;
+while (keyboard.pollEvent(ev)) {
+    if (ev.ascii != 0) {
+        putchar(ev.ascii);
+    }
+}
+```
 
 ---
 
-## Will my keyboard work?
+## Key features
 
-Because Bluetooth keyboards vary widely in pairing security and HID report formats, check the criteria below before starting.
+- **Commercial keyboard pairing (`Just Works` & 6-digit Passcode)**<br>Implements BLE HOGP Central security with both `Just Works` and opt-in 6-digit `Passkey Entry` (MITM) pairing (`setPasscodePairing(true)`), automatically falling back when pairing with `NoInputNoOutput` keyboards.
 
-### Likely compatible (worth testing)
+- **Automatic reconnection & NVS persistence**<br>Remembers paired keyboards and their names across reboots, reconnecting quickly from keyboard sleep while keeping standby power low.
 
-- **Bluetooth Low Energy (BLE / HOGP)** keyboards (typically Bluetooth 4.0 or later)
-- Both **`Just Works`** keyboards and keyboards that require typing a **6-digit numeric PIN / Passkey** during pairing (enable `setPasscodePairing(true)`, already turned on in all included examples)
-- **Keyboard-only** devices without a built-in touchpad or mouse
-- Multi-OS keyboards switched to **Windows mode** (recommended over iOS / Mac mode, especially for JIS layouts)
-- **Models tried in our tests:**
-  - **THREEPPY MK108** (`Just Works`, 8-byte HID report, 2-byte media report, JIS layout)
-  - **BUFFALO BSKBB335SV** (`Just Works`, 11-byte extended HID report, 2-byte media report, US layout)
-  - **Logicool / Logitech K250 (`K250GRd`)** (6-digit Passcode, 7-byte HID report, 10-bit bitmap media report, JIS layout with numpad)
+- **UI-agnostic, non-blocking hooks**<br>Never locks you into a display library or button pin. Drive status LEDs, touchscreens, or serial prompts via `pollStateChange()`, `pollPasscode()`, `getPairingRemainingSec()`, and `getPairedDevice()`.
 
-### Known incompatible
+- **US/JIS keymaps, numeric keypad, and media keys**<br>Switches at runtime between US and JIS (`¥`, `ろ`, `半角/全角`, `無変換`, `変換`, `カタカナ/ひらがな`, `かな`, `英数`), handles numeric keypads with host-side `NumLock`, and parses HID Report Maps (`0x2A4B`) to decode both 16-bit array and 1-bit bitmap Consumer Control media keys.
 
-- **Bluetooth Classic (BR/EDR) keyboards:** Older Bluetooth 2.0 / 3.0 keyboards don't use BLE HOGP (`0x1812`) and won't appear during scanning (`Error::PairingTimeout`).
-- **Combo / touchpad keyboards with in-band Report IDs:** Devices that prepend a 1-byte Report ID inside GATT notification payloads (such as touchpad combo keyboards or certain 2.4 GHz + BLE combo keyboards) aren't decoded.
+- **Opt-in key release (key-up) events**<br>Enable `setKeyReleaseEvents(true)` to track held keys (`ev.pressed`) with N-key rollover and synthetic release on disconnect—ideal for games, emulators, and controllers without breaking standard `ev.ascii` text loops.
+
+---
+
+## Installation
+
+### PlatformIO (Arduino)
+
+Add to `platformio.ini`:
+
+```ini
+lib_deps =
+    h2zero/NimBLE-Arduino@^2.5.2
+    tinyalg/BleKbdHost
+```
+
+### Arduino IDE
+
+Install **BleKbdHost** (and its dependency **NimBLE-Arduino** v2.5.2+) from **Tools → Manage Libraries**, then open **File → Examples → BleKbdHost → QuickStart**.
+
+### ESP-IDF (ESP Component Registry)
+
+Requires **ESP-IDF v5.0+**. Add the component (`h2zero/esp-nimble-cpp` is resolved automatically):
+
+```bash
+idf.py add-dependency "tinyalg/blekbdhost"
+```
+
+Or create a ready-to-build project from the included `idf_quickstart` example:
+
+```bash
+idf.py create-project-from-example "tinyalg/blekbdhost:idf_quickstart"
+```
+
+> Enable NimBLE Central/Observer roles and `CONFIG_BT_NIMBLE_NVS_PERSIST=y` in `sdkconfig.defaults`. See the [ESP-IDF setup guide](https://blekbdhost.tinyalg.com/getting-started/#using-with-esp-idf) for details.
 
 ---
 
 ## Test your keyboard first
 
-Before adding `BleKbdHost` to your own project, flash the **`QuickStart`** sketch to check whether your keyboard pairs, types, and reconnects properly:
+Supports standard BLE HOGP keyboards (`Just Works` and 6-digit PIN models, keyboard-only devices without built-in touchpads; Bluetooth Classic 2.0/3.0 keyboards are not supported). Flash **`QuickStart`** first to verify your keyboard in 60 seconds:
 
-👉 **[Get started & test your keyboard](https://blekbdhost.tinyalg.com/getting-started/)**
+👉 **[Get started & check keyboard compatibility](https://blekbdhost.tinyalg.com/getting-started/)**
 
 ---
 
@@ -59,23 +117,23 @@ Before adding `BleKbdHost` to your own project, flash the **`QuickStart`** sketc
 
 - **[Get started](https://blekbdhost.tinyalg.com/getting-started/)** 
 
-    Flash `QuickStart`, test your keyboard compatibility, and add the library to your project.
+    Flash `QuickStart` (Arduino & ESP-IDF), verify keyboard compatibility, and wire UI hooks.
 
 - **[Examples](https://blekbdhost.tinyalg.com/examples/)** 
 
-    Build instructions, screen layouts, touch and button controls, and serial commands for `QuickStart`, `ScreenWithoutTouch`, `M5Core2_Basic`, `M5Core2_KeyInspector`, and `KeyReleaseEvents`.
+    `QuickStart`, `ScreenWithoutTouch`, `M5Core2_Basic`, `M5Core2_KeyInspector`, `KeyReleaseEvents`, and ESP-IDF `idf_quickstart`.
 
 - **[API reference](https://blekbdhost.tinyalg.com/api/)** 
 
-    Class methods, `KeyEvent` and `PairedDevice` structs, `SpecialKey` values, JIS character notes, and debug logging.
+    Class methods, `KeyEvent` and `PairedDevice` structs, `SpecialKey` values, JIS notes, and debug logging.
 
 - **[Compatibility and HOGP notes](https://blekbdhost.tinyalg.com/compatibility/)** 
 
-    Tested hardware and keyboards, HOGP protocol details, multi-OS and Fn-lock tips, limitations, and raw report inspection.
+    Tested boards and keyboards, HOGP protocol details, multi-OS / Fn-lock tips, and limitations.
 
 - **[Design notes](https://blekbdhost.tinyalg.com/design/)**
 
-    Architecture overview with NimBLE-Arduino, connection sequence, low-power scan strategy, and UI design decisions.
+    Background FreeRTOS architecture, connection sequence, scan duty-cycle policy, and slave-latency deferral.
     
 ## License
 

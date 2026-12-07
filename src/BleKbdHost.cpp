@@ -1,9 +1,13 @@
 #include "BleKbdHost.h"
 #include "internal/BleKbdHid.h"
 #include "internal/BleKbdLabels.h"
+#if defined(ARDUINO) && defined(BLE_KBD_HOST_DEBUG)
 #include <Arduino.h>
+#endif
 #include <NimBLEDevice.h>
-#include <Preferences.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
@@ -66,14 +70,20 @@ namespace {
         outKey[j] = '\0';
     }
 
+    uint32_t nowMs() {
+        return static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+    }
+    
     void savePeerNameToNvs(const NimBLEAddress& addr, const char* name) {
         if (!name || name[0] == '\0' || addr.toString() == name) return;
         char key[13];
         makeNvsKey(addr, key);
-        Preferences prefs;
-        if (prefs.begin(NVS_NAMESPACE, false)) {
-            prefs.putString(key, name);
-            prefs.end();
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+            if (nvs_set_str(handle, key, name) == ESP_OK) {
+                nvs_commit(handle);
+            }
+            nvs_close(handle);
         }
     }
 
@@ -82,34 +92,35 @@ namespace {
         outName[0] = '\0';
         char key[13];
         makeNvsKey(addr, key);
-        Preferences prefs;
-        if (prefs.begin(NVS_NAMESPACE, true)) {
-            if (prefs.isKey(key)) {
-                String val = prefs.getString(key, "");
-                strncpy(outName, val.c_str(), maxLen - 1);
-                outName[maxLen - 1] = '\0';
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+            size_t len = maxLen;
+            if (nvs_get_str(handle, key, outName, &len) != ESP_OK) {
+                outName[0] = '\0';
             }
-            prefs.end();
+            nvs_close(handle);
         }
     }
-
+        
     void removePeerNameFromNvs(const NimBLEAddress& addr) {
         char key[13];
         makeNvsKey(addr, key);
-        Preferences prefs;
-        if (prefs.begin(NVS_NAMESPACE, false)) {
-            if (prefs.isKey(key)) {
-                prefs.remove(key);
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+            if (nvs_erase_key(handle, key) == ESP_OK) {
+                nvs_commit(handle);
             }
-            prefs.end();
+            nvs_close(handle);
         }
     }
 
     void clearAllPeerNamesInNvs() {
-        Preferences prefs;
-        if (prefs.begin(NVS_NAMESPACE, false)) {
-            prefs.clear();
-            prefs.end();
+        nvs_handle_t handle;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+            if (nvs_erase_all(handle) == ESP_OK) {
+                nvs_commit(handle);
+            }
+            nvs_close(handle);
         }
     }
 } // namespace
@@ -203,7 +214,11 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
         }
 #ifdef BLE_KBD_HOST_DEBUG
         else {
+#ifdef ARDUINO
             Serial.println(buf);
+#else
+            printf("%s\n", buf);
+#endif
         }
 #endif
     }
@@ -484,7 +499,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
             return false;
         }
 
-        uint32_t linkUpMs = millis();
+        uint32_t linkUpMs = nowMs();
         if (isDebugEnabled()) {
             NimBLEConnInfo info = pClient->getConnInfo();
             logf("[BLE] Link Up       : MTU=%u, Interval=%.2fms, Latency=%u, Timeout=%ums",
@@ -617,13 +632,13 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
                 NimBLEConnInfo pInfo = pClient->getConnInfo();
                 logf("[HID] Protocol Mode : Report Mode (0x01) -> %s (t=+%lums, Interval=%.2fms, Latency=%u)",
                      ok ? "OK" : "FAILED",
-                     (unsigned long)(millis() - linkUpMs),
+                     (unsigned long)(nowMs() - linkUpMs),
                      pInfo.getConnInterval() * 1.25f,
                      (unsigned)pInfo.getConnLatency());
             }
         } else {
             logf("[HID] Protocol Mode : 0x2A4E not present (t=+%lums)",
-                 (unsigned long)(millis() - linkUpMs));
+                 (unsigned long)(nowMs() - linkUpMs));
         }
 
         // 3. Inspect and subscribe to Notify-capable Input Reports (0x2A4D)
@@ -710,7 +725,7 @@ struct BleKbdHost::Impl : public NimBLEScanCallbacks, public NimBLEClientCallbac
             logf("[HID] Summary       : Subscribed=%d, BootLedOut(0x2A32)=%s (t=+%lums)",
                  subscribedCount,
                  pLedOutChar ? "found" : "none",
-                 (unsigned long)(millis() - linkUpMs));
+                 (unsigned long)(nowMs() - linkUpMs));
             logf("[BLE] Link After HID: Interval=%.2fms, Latency=%u, Timeout=%ums",
                  endInfo.getConnInterval() * 1.25f,
                  (unsigned)endInfo.getConnLatency(),
