@@ -110,7 +110,7 @@ class BleKbdHost {
     bool getPasscodePairing() const;               // True if Passcode display mode is enabled
     void startPairing(uint32_t timeoutMs = 30000); // Start scanning for a new keyboard
     void cancelPairing();                          // Cancel active pairing scan or passcode wait
-    void requestUnpair();                          // Delete all saved bonds and return to Idle
+    void requestUnpair();                          // Delete managed keyboard bonds and return to Idle
     bool hasSavedBond() const;                     // Check if at least one bond is saved
     int getPairedCount() const;                    // Get number of saved bonds
     bool getPairedDevice(int index, PairedDevice& outDevice) const; // Get saved device info by index
