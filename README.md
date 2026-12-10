@@ -13,7 +13,7 @@ BLE scanning, SMP encryption, 6-digit PIN pairing, Report Map parsing, and fast 
 
 ## Quick look
 
-Identical C++ API across **Arduino** (`setup()` / `loop()`) and **ESP-IDF** (`app_main()`):
+Identical C++ API across <strong>Arduino</strong> (`setup()` / `loop()`) and <strong>ESP-IDF</strong> (`app_main()`):
 
 ```cpp
 #include "BleKbdHost.h"
@@ -55,11 +55,13 @@ while (keyboard.pollEvent(ev)) {
 }
 ```
 
+Call `BleKbdHost` methods from a single loop or task (such as Arduino `loop()`) to keep all keyboard input and state handling in one place.
+
 ---
 
 ## Key features
 
-- **Commercial keyboard pairing (`Just Works` & 6-digit Passcode)**<br>Implements BLE HOGP Central security with both `Just Works` and opt-in 6-digit `Passkey Entry` (MITM) pairing (`setPasscodePairing(true)`), automatically falling back when pairing with `NoInputNoOutput` keyboards.
+- <strong>Keyboard pairing (`Just Works` & 6-digit Passcode)</strong><br>Implements BLE HOGP Central security with both `Just Works` and opt-in 6-digit `Passkey Entry` (MITM) pairing (`setPasscodePairing(true)`), automatically falling back when pairing with `NoInputNoOutput` keyboards.
 
 - **Automatic reconnection & NVS persistence**<br>Remembers paired keyboards and their names across reboots, reconnecting quickly from keyboard sleep while keeping standby power low.
 
@@ -107,7 +109,7 @@ idf.py create-project-from-example "tinyalg/blekbdhost:idf_quickstart"
 
 ## Test your keyboard first
 
-Supports standard BLE HOGP keyboards (`Just Works` and 6-digit PIN models, keyboard-only devices without built-in touchpads; Bluetooth Classic 2.0/3.0 keyboards are not supported). Flash **`QuickStart`** first to verify your keyboard in 60 seconds:
+Supports standard BLE HOGP keyboards (`Just Works` and 6-digit PIN models, keyboard-only devices without built-in touchpads; Bluetooth Classic 2.0/3.0 keyboards are not supported). Flash `QuickStart` first to verify your keyboard in 60 seconds:
 
 👉 **[Get started & check keyboard compatibility](https://blekbdhost.tinyalg.com/getting-started/)**
 
@@ -121,7 +123,7 @@ Supports standard BLE HOGP keyboards (`Just Works` and 6-digit PIN models, keybo
 
 - **[Examples](https://blekbdhost.tinyalg.com/examples/)** 
 
-    `QuickStart`, `ScreenWithoutTouch`, `M5Core2_Basic`, `M5Core2_KeyInspector`, `KeyReleaseEvents`, and ESP-IDF `idf_quickstart`.
+    `QuickStart`, `ScreenWithoutTouch`, `M5Core2_Basic`, `M5Core2_KeyInspector`, `KeyReleaseEvents`, `M5_TypingBench`, and ESP-IDF `idf_quickstart`.
 
 - **[API reference](https://blekbdhost.tinyalg.com/api/)** 
 
